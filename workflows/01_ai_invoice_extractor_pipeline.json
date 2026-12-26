@@ -1,0 +1,565 @@
+{
+  "id": "invops-main-pipeline-v1",
+  "name": "01 \u2014 AI PDF Invoice Extractor & Math Validator",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. PDF Upload & Binary Validation\nAccepts real PDF files via webhook, extracts text with pypdf, and rejects corrupted/empty files with HTTP 400.",
+        "height": 520,
+        "width": 980,
+        "color": 5
+      },
+      "id": "st-1",
+      "name": "Stage 1: PDF Intake & Parse",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. AI Extraction & Deterministic Math Audit\nExtracts structured line items via LLM (or local parser), then verifies every Qty\u00d7Unit, Subtotal, Tax & Grand Total deterministically in JS.",
+        "height": 520,
+        "width": 860,
+        "color": 4
+      },
+      "id": "st-2",
+      "name": "Stage 2: AI Extract & Math Audit",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1140,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Double-Payment Guard & Postgres Ledger\nBlocks duplicate (Vendor + Invoice #) submissions to prevent double-billing; saves clean & quarantined invoices with full line items.",
+        "height": 520,
+        "width": 740,
+        "color": 6
+      },
+      "id": "st-3",
+      "name": "Stage 3: Double-Pay Guard & Ledger",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2040,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. Finance Routing, Alerts & JSON Response\nRoutes APPROVED invoices to confirmation email and ANOMALY_FLAGGED invoices to immediate Finance quarantine alerts with exact $ discrepancy.",
+        "height": 520,
+        "width": 820,
+        "color": 2
+      },
+      "id": "st-4",
+      "name": "Stage 4: Finance Alerts & Response",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2820,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "i-webhook",
+      "name": "Webhook: Invoice PDF Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "invoice-intake-v1",
+      "position": [
+        180,
+        290
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/parse-pdf",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filename: ($json.body || $json).filename || 'invoice.pdf', pdf_base64: ($json.body || $json).pdf_base64 || '' }) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "i-parse",
+      "name": "Parse & Validate PDF Binary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        290
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c-pdf",
+              "leftValue": "={{ $json.valid_pdf }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "i-if-pdf",
+      "name": "Valid PDF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        700,
+        290
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'rejected', error: $json.error, filename: $json.filename }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "i-resp-400",
+      "name": "Respond 400 Invalid PDF",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        450
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/extract-invoice",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filename: $json.filename, text: $json.text }) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "i-extract",
+      "name": "AI Structured Invoice Extraction",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ex = $input.first().json || {};\nconst round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;\n\nconst vendor = String(ex.vendor_name || '').trim();\nconst invNo = String(ex.invoice_number || '').trim();\nconst rawItems = Array.isArray(ex.line_items) ? ex.line_items : [];\n\nconst findings = [];\nif (!vendor) findings.push('Missing vendor_name');\nif (!invNo) findings.push('Missing invoice_number');\nif (rawItems.length === 0) findings.push('No line_items extracted');\n\nlet computedSubtotal = 0;\nconst validatedItems = rawItems.map((it) => {\n  const qty = Number(it.quantity) || 0;\n  const unit = round2(it.unit_price);\n  const stated = round2(it.line_total);\n  const computed = round2(qty * unit);\n  const lineOk = Math.abs(stated - computed) <= 0.02;\n  if (!lineOk) {\n    findings.push(`Line '${it.description}': stated $${stated.toFixed(2)} != ${qty} x $${unit.toFixed(2)} ($${computed.toFixed(2)})`);\n  }\n  computedSubtotal = round2(computedSubtotal + computed);\n  return {\n    description: String(it.description || 'Item'),\n    quantity: qty,\n    unit_price: unit,\n    stated_line_total: stated,\n    computed_line_total: computed,\n    line_math_ok: lineOk,\n  };\n});\n\nconst statedSubtotal = round2(ex.subtotal);\nconst taxRate = round2(ex.tax_rate);\nconst statedTax = round2(ex.tax_amount);\nconst computedTax = taxRate > 0 ? round2(computedSubtotal * (taxRate / 100)) : statedTax;\nconst statedTotal = round2(ex.total_amount);\nconst computedTotal = round2(computedSubtotal + computedTax);\n\nif (Math.abs(statedSubtotal - computedSubtotal) > 0.02) {\n  findings.push(`Subtotal mismatch: stated $${statedSubtotal.toFixed(2)} vs line sum $${computedSubtotal.toFixed(2)}`);\n}\nif (taxRate > 0 && Math.abs(statedTax - computedTax) > 0.02) {\n  findings.push(`Tax mismatch (${taxRate}%): stated $${statedTax.toFixed(2)} vs computed $${computedTax.toFixed(2)}`);\n}\nconst discrepancy = round2(statedTotal - computedTotal);\nif (Math.abs(discrepancy) > 0.02) {\n  findings.push(`Grand Total mismatch: stated $${statedTotal.toFixed(2)} vs computed $${computedTotal.toFixed(2)} (diff ${discrepancy >= 0 ? '+' : ''}$${discrepancy.toFixed(2)})`);\n}\n\nconst mathValid = findings.length === 0;\n\nreturn [{\n  json: {\n    vendor_name: vendor || 'UNKNOWN_VENDOR',\n    invoice_number: invNo || 'MISSING_NUMBER',\n    invoice_date: String(ex.invoice_date || ''),\n    due_date: String(ex.due_date || ''),\n    currency: String(ex.currency || 'USD'),\n    stated_subtotal: statedSubtotal,\n    computed_subtotal: computedSubtotal,\n    tax_rate: taxRate,\n    stated_tax: statedTax,\n    computed_tax: computedTax,\n    stated_total: statedTotal,\n    computed_total: computedTotal,\n    math_discrepancy: discrepancy,\n    math_valid: mathValid,\n    validation_status: mathValid ? 'APPROVED' : 'ANOMALY_FLAGGED',\n    anomaly_notes: findings.join(' | '),\n    extraction_mode: String(ex.extraction_mode || 'deterministic_parser'),\n    source_filename: String(ex.source_filename || 'invoice.pdf'),\n    validated_items: validatedItems,\n  }\n}];"
+      },
+      "id": "i-math",
+      "name": "Deterministic Accounting Math Audit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/check-duplicate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ vendor_name: $json.vendor_name, invoice_number: $json.invoice_number }) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "i-dup-check",
+      "name": "Double-Payment Duplicate Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c-dup",
+              "leftValue": "={{ $json.is_duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "i-if-dup",
+      "name": "Duplicate Invoice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/notify",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ alert_type: 'DUPLICATE_BLOCKED', invoice_id: $json.existing.id, vendor_name: $json.existing.vendor_name, invoice_number: $json.existing.invoice_number, stated_total: $json.existing.stated_total, submission_count: $json.existing.submission_count }) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "i-dup-alert",
+      "name": "Alert: Double-Pay Blocked",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2380,
+        430
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'DUPLICATE_BLOCKED', duplicate: true, invoice_id: $('Double-Payment Duplicate Check').first().json.existing.id, vendor_name: $('Double-Payment Duplicate Check').first().json.existing.vendor_name, invoice_number: $('Double-Payment Duplicate Check').first().json.existing.invoice_number, submission_count: $('Double-Payment Duplicate Check').first().json.existing.submission_count, message: 'Duplicate invoice blocked to prevent double payment.' }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "i-resp-dup",
+      "name": "Respond 200 Duplicate Blocked",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        430
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/save-invoice",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Deterministic Accounting Math Audit').first().json) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "i-save",
+      "name": "Save to PostgreSQL Ledger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c-ok",
+              "leftValue": "={{ $json.invoice.validation_status }}",
+              "rightValue": "APPROVED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "i-if-ok",
+      "name": "Math Verified?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/notify",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ alert_type: 'APPROVED', invoice_id: $json.invoice.id, vendor_name: $json.invoice.vendor_name, invoice_number: $json.invoice.invoice_number, stated_total: $json.invoice.stated_total, computed_total: $json.invoice.computed_total, math_discrepancy: $json.invoice.math_discrepancy }) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "i-notify-ok",
+      "name": "Notify: Invoice Approved",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3140,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'APPROVED', duplicate: false, invoice_id: $('Save to PostgreSQL Ledger').first().json.invoice.id, vendor_name: $('Save to PostgreSQL Ledger').first().json.invoice.vendor_name, invoice_number: $('Save to PostgreSQL Ledger').first().json.invoice.invoice_number, verified_total: Number($('Save to PostgreSQL Ledger').first().json.invoice.computed_total), math_discrepancy: 0 }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "i-resp-ok",
+      "name": "Respond 200 Approved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3400,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/notify",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ alert_type: 'ANOMALY_FLAGGED', invoice_id: $json.invoice.id, vendor_name: $json.invoice.vendor_name, invoice_number: $json.invoice.invoice_number, stated_total: $json.invoice.stated_total, computed_total: $json.invoice.computed_total, math_discrepancy: $json.invoice.math_discrepancy, anomaly_notes: $('Deterministic Accounting Math Audit').first().json.anomaly_notes }) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "i-notify-anom",
+      "name": "Alert: Finance Anomaly Quarantine",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3140,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ANOMALY_FLAGGED', duplicate: false, invoice_id: $('Save to PostgreSQL Ledger').first().json.invoice.id, vendor_name: $('Save to PostgreSQL Ledger').first().json.invoice.vendor_name, invoice_number: $('Save to PostgreSQL Ledger').first().json.invoice.invoice_number, stated_total: Number($('Save to PostgreSQL Ledger').first().json.invoice.stated_total), computed_total: Number($('Save to PostgreSQL Ledger').first().json.invoice.computed_total), math_discrepancy: Number($('Save to PostgreSQL Ledger').first().json.invoice.math_discrepancy), anomaly_notes: $('Deterministic Accounting Math Audit').first().json.anomaly_notes }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "i-resp-anom",
+      "name": "Respond 200 Anomaly Flagged",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3400,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook: Invoice PDF Intake": {
+      "main": [
+        [
+          {
+            "node": "Parse & Validate PDF Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Validate PDF Binary": {
+      "main": [
+        [
+          {
+            "node": "Valid PDF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid PDF?": {
+      "main": [
+        [
+          {
+            "node": "AI Structured Invoice Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Structured Invoice Extraction": {
+      "main": [
+        [
+          {
+            "node": "Deterministic Accounting Math Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deterministic Accounting Math Audit": {
+      "main": [
+        [
+          {
+            "node": "Double-Payment Duplicate Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Double-Payment Duplicate Check": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Invoice?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate Invoice?": {
+      "main": [
+        [
+          {
+            "node": "Alert: Double-Pay Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save to PostgreSQL Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert: Double-Pay Blocked": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Duplicate Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to PostgreSQL Ledger": {
+      "main": [
+        [
+          {
+            "node": "Math Verified?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Math Verified?": {
+      "main": [
+        [
+          {
+            "node": "Notify: Invoice Approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert: Finance Anomaly Quarantine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify: Invoice Approved": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert: Finance Anomaly Quarantine": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Anomaly Flagged",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "invops-error-handler-v1"
+  },
+  "tags": []
+}

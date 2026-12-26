@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI PDF Invoice Extractor &amp; Accounting Validation Console</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f1624;
+      --panel2: #141d2f;
+      --border: #1f2d47;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --emerald: #10b981;
+      --cyan: #38bdf8;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --violet: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 12% 10%, rgba(56,189,248,.13), transparent 38%),
+                  radial-gradient(circle at 88% 15%, rgba(16,185,129,.12), transparent 36%), var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 28px 40px;
+    }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;
+      padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 20px;
+    }
+    .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand p { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+    .pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .pill {
+      font-size: 11.5px; padding: 5px 11px; border-radius: 999px;
+      background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.35); color: #6ee7b7;
+      text-decoration: none; font-weight: 600;
+    }
+    .pill.blue { background: rgba(56,189,248,.12); border-color: rgba(56,189,248,.35); color: #7dd3fc; }
+    .pill.amber { background: rgba(245,158,11,.12); border-color: rgba(245,158,11,.35); color: #fcd34d; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    .kpi .val { font-size: 23px; font-weight: 700; margin-top: 6px; }
+    .kpi.ok .val { color: var(--emerald); }
+    .kpi.cyan .val { color: var(--cyan); }
+    .kpi.rose .val { color: var(--rose); }
+    .kpi.violet .val { color: #d8b4fe; }
+    .main-grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
+    .card h2 { font-size: 14px; font-weight: 600; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+    button, .file-btn {
+      cursor: pointer; border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+      padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; transition: .15s; text-decoration: none; display: inline-block;
+    }
+    button:hover, .file-btn:hover { border-color: var(--cyan); transform: translateY(-1px); }
+    button.ok { background: rgba(16,185,129,.16); border-color: rgba(16,185,129,.45); color: #6ee7b7; }
+    button.warn { background: rgba(244,63,94,.16); border-color: rgba(244,63,94,.45); color: #fda4af; }
+    button.dup { background: rgba(168,85,247,.16); border-color: rgba(168,85,247,.42); color: #d8b4fe; }
+    pre.resp {
+      background: #050810; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+      font-size: 11.5px; color: #93c5fd; max-height: 160px; overflow: auto; white-space: pre-wrap;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    td { padding: 9px 6px; border-bottom: 1px solid rgba(31,45,71,.6); vertical-align: top; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 10.5px; font-weight: 700; }
+    .badge.APPROVED { background: rgba(16,185,129,.18); color: #34d399; border: 1px solid rgba(16,185,129,.4); }
+    .badge.ANOMALY_FLAGGED { background: rgba(244,63,94,.18); color: #fb7185; border: 1px solid rgba(244,63,94,.42); }
+    .badge.DUPLICATE_BLOCKED { background: rgba(168,85,247,.18); color: #d8b4fe; border: 1px solid rgba(168,85,247,.42); }
+    .feed-item { padding: 9px 10px; background: var(--panel2); border: 1px solid var(--border); border-radius: 9px; margin-bottom: 8px; font-size: 12px; }
+    .feed-item .meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <h1>AI PDF Invoice Extractor &amp; Accounting Validation Engine</h1>
+      <p>Self-Hosted n8n (Docker) &middot; Real PDF Extraction &middot; Deterministic Arithmetic Audit &middot; Double-Payment Guard &middot; CSV Ledger</p>
+    </div>
+    <div class="pills">
+      <span class="pill" id="llm-pill">Loading...</span>
+      <a class="pill blue" href="/api/export.csv">Download CSV Ledger</a>
+      <a class="pill blue" href="http://localhost:5681" target="_blank">n8n Canvas (:5681)</a>
+      <a class="pill amber" href="http://localhost:8027" target="_blank">Mailpit Inbox (:8027)</a>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="label">Invoices Processed</div><div class="val" id="k-total">0</div></div>
+    <div class="kpi ok"><div class="label">Approved (Math OK)</div><div class="val" id="k-ok">0</div></div>
+    <div class="kpi rose"><div class="label">Anomalies Flagged</div><div class="val" id="k-anom">0</div></div>
+    <div class="kpi violet"><div class="label">Double-Pays Blocked</div><div class="val" id="k-dup">0</div></div>
+    <div class="kpi cyan"><div class="label">Verified Ledger Spend</div><div class="val" id="k-spend">$0</div></div>
+    <div class="kpi rose"><div class="label">Overcharges Caught</div><div class="val" id="k-diff">$0</div></div>
+  </div>
+
+  <div class="card">
+    <h2><span>Live PDF Upload &amp; Simulator &rarr; POST /webhook/invoice-intake</span><span style="font-size:11px;color:var(--muted)">Generates &amp; parses real PDF binaries through n8n</span></h2>
+    <div class="btn-row">
+      <button class="ok" onclick="sim('valid')">+ Upload Valid Vendor PDF</button>
+      <button class="warn" onclick="sim('anomaly')">+ Upload Math-Mismatch PDF (+$250 Error)</button>
+      <button class="dup" onclick="sim('dup')">+ Test Double-Pay Guard</button>
+      <button onclick="sim('corrupt')">+ Test Corrupted File (400)</button>
+      <label class="file-btn">Upload Your Own .PDF <input type="file" accept=".pdf" style="display:none" onchange="uploadFile(this)" /></label>
+      <button onclick="refresh()">Refresh</button>
+    </div>
+    <pre class="resp" id="sim-out">Click any button above or upload a real PDF invoice to execute the live n8n pipeline...</pre>
+  </div>
+
+  <div class="main-grid">
+    <div class="card">
+      <h2><span>PostgreSQL Accounting Ledger</span><span style="font-size:11px;color:var(--muted)">Stated vs Computed Arithmetic Verification</span></h2>
+      <table>
+        <thead>
+          <tr><th>Vendor / Invoice #</th><th>Status</th><th>Stated Total</th><th>Computed Total</th><th>Diff</th><th>Submits</th></tr>
+        </thead>
+        <tbody id="inv-body"></tbody>
+      </table>
+    </div>
+    <div>
+      <div class="card">
+        <h2><span>Finance Alerts &amp; Approvals</span><span style="font-size:11px;color:var(--muted)">SMTP / Slack / Telegram</span></h2>
+        <div id="alerts-body"></div>
+      </div>
+      <div class="card">
+        <h2><span>Error Handler Log</span><span style="font-size:11px;color:var(--muted)" id="err-badge">0 errors</span></h2>
+        <div id="errors-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let seq = Math.floor(Date.now() / 1000) % 900;
+    let lastValid = {
+      vendor_name: "CloudScale Infrastructure LLC",
+      invoice_number: "INV-2026-1042",
+      invoice_date: "2026-12-20",
+      due_date: "2027-01-19",
+      currency: "USD",
+      line_items: [
+        { description: "Dedicated GPU Cluster (Monthly)", quantity: 2, unit_price: 1800, line_total: 3600 },
+        { description: "Managed Postgres Backup Storage", quantity: 3, unit_price: 300, line_total: 900 }
+      ],
+      subtotal: 4500, tax_rate: 8, tax_amount: 360, total_amount: 4860
+    };
+
+    function makeSpec(kind) {
+      seq += 1;
+      if (kind === "valid") {
+        const vendors = ["CloudScale Infrastructure LLC", "Nordic Logistics Partners", "Summit Design Studio"];
+        const spec = {
+          mode: "valid",
+          vendor_name: vendors[seq % vendors.length],
+          invoice_number: `INV-2026-${1100 + seq}`,
+          invoice_date: "2026-12-24",
+          due_date: "2027-01-23",
+          currency: "USD",
+          line_items: [
+            { description: "Enterprise API Integration & Audit", quantity: 2, unit_price: 1400, line_total: 2800 },
+            { description: "Self-Hosted Docker Deployment", quantity: 1, unit_price: 950, line_total: 950 }
+          ],
+          subtotal: 3750, tax_rate: 8, tax_amount: 300, total_amount: 4050
+        };
+        lastValid = spec;
+        return spec;
+      }
+      if (kind === "anomaly") {
+        return {
+          mode: "anomaly",
+          vendor_name: "Metro Office Supply Co",
+          invoice_number: `INV-ERR-${2200 + seq}`,
+          invoice_date: "2026-12-25",
+          due_date: "2027-01-24",
+          currency: "USD",
+          line_items: [
+            { description: "Ergonomic Workstations", quantity: 4, unit_price: 450, line_total: 1800 },
+            { description: "Express Freight Delivery", quantity: 1, unit_price: 200, line_total: 200 }
+          ],
+          subtotal: 2000, tax_rate: 10, tax_amount: 200, total_amount: 2450 // +$250 overcharge!
+        };
+      }
+      if (kind === "dup") return { ...lastValid, mode: "dup" };
+      return { mode: "corrupt" };
+    }
+
+    async function sim(kind) {
+      const out = document.getElementById("sim-out");
+      out.textContent = "Generating real PDF binary and sending to n8n webhook...";
+      const res = await fetch("/api/simulate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(makeSpec(kind))
+      });
+      out.textContent = JSON.stringify(await res.json(), null, 2);
+      await refresh();
+    }
+
+    async function uploadFile(input) {
+      if (!input.files.length) return;
+      const out = document.getElementById("sim-out");
+      out.textContent = "Uploading PDF to n8n webhook...";
+      const fd = new FormData();
+      fd.append("file", input.files[0]);
+      const res = await fetch("/api/upload-pdf", { method: "POST", body: fd });
+      out.textContent = JSON.stringify(await res.json(), null, 2);
+      input.value = "";
+      await refresh();
+    }
+
+    async function refresh() {
+      const d = await (await fetch("/api/overview")).json();
+      document.getElementById("llm-pill").textContent = "Extractor: " + d.llm_mode;
+      document.getElementById("k-total").textContent = d.stats.total_invoices;
+      document.getElementById("k-ok").textContent = d.stats.approved_count;
+      document.getElementById("k-anom").textContent = d.stats.anomaly_count;
+      document.getElementById("k-dup").textContent = d.stats.duplicates_blocked;
+      document.getElementById("k-spend").textContent = "$" + Number(d.stats.verified_spend).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+      document.getElementById("k-diff").textContent = "$" + Number(d.stats.discrepancies_caught).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+      document.getElementById("err-badge").textContent = d.stats.error_count + " logged";
+
+      const ib = document.getElementById("inv-body");
+      ib.innerHTML = d.invoices.length ? d.invoices.map(i => `
+        <tr>
+          <td><strong>${i.vendor_name}</strong><div style="color:var(--muted);font-size:11px">#${i.invoice_number} &middot; Due ${i.due_date || "—"}</div></td>
+          <td><span class="badge ${i.validation_status}">${i.validation_status}</span></td>
+          <td>$${Number(i.stated_total).toLocaleString(undefined,{minimumFractionDigits:2})}</td>
+          <td>$${Number(i.computed_total).toLocaleString(undefined,{minimumFractionDigits:2})}</td>
+          <td style="color:${Math.abs(i.math_discrepancy) > 0.02 ? '#fb7185' : '#34d399'};font-weight:700">${Number(i.math_discrepancy) >= 0 ? '+' : ''}$${Number(i.math_discrepancy).toFixed(2)}</td>
+          <td>${i.submission_count}x</td>
+        </tr>`).join("") : `<tr><td colspan="6" style="color:var(--muted)">No invoices yet — click a sample PDF button above.</td></tr>`;
+
+      const ab = document.getElementById("alerts-body");
+      ab.innerHTML = d.alerts.length ? d.alerts.map(a => `
+        <div class="feed-item">
+          <div><span class="badge ${a.alert_type}">${a.alert_type}</span> <strong>${a.subject}</strong></div>
+          <div class="meta">${a.vendor_name} &middot; Channels: ${a.channels}</div>
+        </div>`).join("") : `<div style="color:var(--muted);font-size:12px">No alerts dispatched yet.</div>`;
+
+      const eb = document.getElementById("errors-body");
+      eb.innerHTML = d.errors.length ? d.errors.map(e => `
+        <div class="feed-item" style="border-color:rgba(244,63,94,.4)">
+          <strong style="color:#fda4af">${e.workflow_name} &middot; ${e.failed_node}</strong>
+          <div class="meta">${e.error_message}</div>
+        </div>`).join("") : `<div style="color:var(--emerald);font-size:12px">All executions healthy — 0 workflow errors.</div>`;
+    }
+
+    refresh();
+  </script>
+</body>
+</html>

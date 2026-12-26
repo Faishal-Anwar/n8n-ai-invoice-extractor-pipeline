@@ -1,0 +1,95 @@
+{
+  "id": "invops-error-handler-v1",
+  "name": "02 \u2014 Invoice Global Error Handler",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Dedicated Invoice Pipeline Error Handler\nLogs failed executions to PostgreSQL `workflow_errors` and dispatches instant Finance Ops incident alerts.",
+        "height": 320,
+        "width": 900,
+        "color": 3
+      },
+      "id": "inv-err-st",
+      "name": "Stage: Global Error Handler",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        120
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "inv-err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        220,
+        270
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json || {};\nconst wf = d.workflow || {};\nconst ex = d.execution || {};\nconst err = ex.error || {};\nreturn [{ json: {\n  workflow_name: wf.name || 'AI Invoice Extractor Pipeline',\n  execution_id: String(ex.id || 'unknown'),\n  failed_node: ex.lastNodeExecuted || 'Unknown Node',\n  error_message: err.message || 'Unhandled exception'\n}}];"
+      },
+      "id": "inv-err-fmt",
+      "name": "Format Error Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        270
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://inv-app:8091/internal/log-error",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "inv-err-post",
+      "name": "Log Error & Alert Finance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        760,
+        270
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Context": {
+      "main": [
+        [
+          {
+            "node": "Log Error & Alert Finance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
