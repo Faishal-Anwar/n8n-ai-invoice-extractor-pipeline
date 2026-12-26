@@ -263,7 +263,7 @@ def api_overview():
         "invoices": invoices,
         "alerts": alerts,
         "errors": errors,
-        "llm_mode": f"live ({LLM_MODEL})" if LLM_API_KEY else "local deterministic parser ($0 demo mode)",
+        "llm_mode": f"OpenAI Live ({LLM_MODEL})" if LLM_API_KEY else "OpenAI / Deterministic Fallback",
     }
 
 

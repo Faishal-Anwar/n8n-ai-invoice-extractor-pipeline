@@ -213,7 +213,7 @@
 
     async function refresh() {
       const d = await (await fetch("/api/overview")).json();
-      document.getElementById("llm-pill").textContent = "Extractor: " + d.llm_mode;
+      document.getElementById("llm-pill").textContent = "AI Engine: " + d.llm_mode;
       document.getElementById("k-total").textContent = d.stats.total_invoices;
       document.getElementById("k-ok").textContent = d.stats.approved_count;
       document.getElementById("k-anom").textContent = d.stats.anomaly_count;
